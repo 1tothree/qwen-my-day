@@ -34,7 +34,7 @@ function usage() {
   --src-quark-fid <fid>         直接指定夸克源目录 fid
   --src-share <url>             夸克分享链接：先转存到 --share-save-dir，再按该目录取材
   --share-passcode <code>       分享链接提取码
-  --share-save-dir <path>       分享转存目录（建议英文路径；必须是空目录）
+  --share-save-dir <path>       分享转存目录（建议英文路径；必须是空目录；不要写开头的 /）
   --share-save-fid <fid>        直接指定转存目录 fid（中文目录或路径解析失败时用）
                                 不指定来源时默认只扫「我的备份/来自：Quark Glasses * 备份」，不碰其他备份
   --quark-root-fid <fid>        夸克路径解析的根 fid（默认为网盘根目录）
@@ -86,8 +86,8 @@ function usage() {
   node scripts/main.js probe
   node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2026-12-11 \\
     --music "<BGM文件>" --out-local "<输出目录>"
-  node scripts/main.js run --src-quark "/照片/夸克眼镜" --start 2025-12-11 --end 2026-12-11 \\
-    --music "<BGM文件>" --out-local "<输出目录>" --out-quark "/年度回顾"
+  node scripts/main.js run --src-quark "照片/夸克眼镜" --start 2025-12-11 --end 2026-12-11 \\
+    --music "<BGM文件>" --out-local "<输出目录>" --out-quark "年度回顾"
 `);
 }
 
@@ -299,7 +299,7 @@ function findGlassesBackups(q) {
   return glasses;
 }
 
-const SHARE_SAVE_HINT = '请用 --share-save-dir 指定一个空的夸克目录，例如 "/我的备份/queen-my-day-import"；技能只往这里转存，不会删除你的文件。';
+const SHARE_SAVE_HINT = '请用 --share-save-dir 指定一个空的夸克目录，例如 "我的备份/queen-my-day-import"（不要写开头的斜杠，Git Bash 会把它转换成 Windows 路径）；技能只往这里转存，不会删除你的文件。';
 
 function importShare(args) {
   const url = String(args['src-share'] || '').trim();
@@ -323,7 +323,16 @@ function importShare(args) {
     throw new Error(`转存目录不是空的（${existing.length} 项）：${label}。${SHARE_SAVE_HINT} 若已转存过，可直接改用 --src-quark-fid ${dir.fid} 取材。`);
   }
   util.log(`转存分享链接到夸克目录：${saveDir || `fid:${dir.fid}`}`);
-  quarkMod.saveShare(q, { url, passcode: args['share-passcode'], toFid: dir.fid });
+  try {
+    quarkMod.saveShare(q, { url, passcode: args['share-passcode'], toFid: dir.fid });
+  } catch (err) {
+    if (/41017|禁止转存自己的分享/.test(`${err.code || ''} ${err.message || ''}`)) {
+      throw new Error(
+        '夸克不允许转存你自己分享的链接。若素材本来就在你的网盘里，直接用 --src-quark "<目录>" 或 --src-quark-fid <fid> 取材；要验证分享转存，请换一个别人分享的链接。'
+      );
+    }
+    throw err;
+  }
   const items = quarkMod.listDir(q, dir.fid);
   if (!items.length) {
     throw new Error(`分享转存后目录仍为空：${saveDir || `fid:${dir.fid}`}。请确认链接有效、提取码正确；若刚转存完，稍等片刻后改用 --src-quark-fid ${dir.fid} 取材。`);

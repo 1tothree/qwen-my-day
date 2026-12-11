@@ -54,8 +54,8 @@ node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2
   --music "<BGM文件>" --out-local "<输出目录>"
 
 # 从夸克眼镜备份取材，成片回传夸克
-node scripts/main.js run --src-quark "/照片/夸克眼镜" --start 2025-12-11 --end 2026-12-11 \
-  --music "<BGM文件>" --sfx auto --theme day --motion none --out-quark "/年度回顾"
+node scripts/main.js run --src-quark "照片/夸克眼镜" --start 2025-12-11 --end 2026-12-11 \
+  --music "<BGM文件>" --sfx auto --theme day --motion none --out-quark "年度回顾"
 ```
 
 常用参数见 [SKILL.md](SKILL.md)，完整说明见 [references/usage.md](references/usage.md)，报错处理见 [references/troubleshooting.md](references/troubleshooting.md)。

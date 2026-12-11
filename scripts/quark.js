@@ -343,6 +343,16 @@ function searchDir(opts, keyword) {
   return [];
 }
 
+function assertQuarkPath(text) {
+  const t = String(text || '');
+  if (/^[A-Za-z]:[\\/]/.test(t) || /Program Files[\\/]Git/i.test(t)) {
+    throw new QuarkError(
+      '夸克目录路径被 Git Bash 转换成了 Windows 路径。请去掉开头的 /（例如 "queen-my-day-import"），或设置 MSYS_NO_PATHCONV=1。',
+      'QUARK_PATH_MSYS'
+    );
+  }
+}
+
 function resolveQuarkDir(opts, pathStr, options) {
   const o = options || {};
   const cliOpts = opts || {};
@@ -350,6 +360,7 @@ function resolveQuarkDir(opts, pathStr, options) {
   if (!text) return { fid: o.rootFid || '', path: '' };
   if (text.startsWith('fid:')) return { fid: text.slice(4).trim(), path: '' };
   if (o.pathIsFid) return { fid: text, path: '' };
+  assertQuarkPath(text);
   text = text.replace(/\\/g, '/');
   const segments = text.split('/').filter((s) => s && s !== '.');
   let parentFid = o.rootFid || '';
@@ -403,6 +414,7 @@ function ensureQuarkDir(opts, pathStr, options) {
   if (!text) return { fid: o.rootFid || '', path: '' };
   if (text.startsWith('fid:')) return { fid: text.slice(4).trim(), path: '' };
   if (o.pathIsFid) return { fid: text, path: '' };
+  assertQuarkPath(text);
   text = text.replace(/\\/g, '/');
   const segments = text.split('/').filter((s) => s && s !== '.');
   let parentFid = o.rootFid || '';

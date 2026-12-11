@@ -1,6 +1,6 @@
 ---
 name: queen-my-day
-version: 1.4.0
+version: 1.4.1
 description: 年度高光回顾 Skill。从夸克网盘目录或本地文件夹中，按用户指定的一整段 12 个月时间范围，筛出夸克眼镜拍摄的高光照片（自动剔除手机照片、截图和重复图），按「06:00-24:00 每小时至少一张」的全天候时段覆盖规则 + 画质评分选片，生成按拍摄时间排序的清单/故事板，并用 ffmpeg 快剪成 30 秒 2:3 竖屏（1080×1620）短视频（默认固定机位、交叉溶解、左上角拍摄时间戳、用户自备 BGM），成片可存本地文件夹和/或上传到指定夸克目录。当用户提到「年度回顾」「一年高光」「照片剪成视频」「夸克眼镜照片做视频」「year recap」时使用。
 metadata:
   openclaw:
@@ -125,13 +125,13 @@ node scripts/main.js run --src "<本地目录>" --start 2025-12-11 --end 2026-12
 ### 第 4 步：输出到用户指定位置
 
 - 本地：`--out-local "D:\Videos\year-recap"`（PC/本地执行时有效）。
-- 夸克：`--out-quark "/年度回顾"`（PC 和手机端都有效），可与 `--out-local` 同时给。
+- 夸克：`--out-quark "年度回顾"`（PC 和手机端都有效），可与 `--out-local` 同时给。
 
 ## 运行端要求（仅桌面端）
 
 本 Skill 依赖本地 Node.js、ffmpeg/ffprobe 和本地文件系统，只能在**千问办公（QwenWork）桌面端**运行。网页端、钉钉入口、千问办公手机 App 以及千问 App 都不在本 Skill 的支持范围，也不要去这些端安装或运行；其他客户端是否支持由官方决定。
 
-手机上看成片：在桌面端渲染后把 `--out-quark` 指到夸克目录（如 `/年度回顾`），再用手机夸克 App 打开即可。
+手机上看成片：在桌面端渲染后把 `--out-quark` 指到夸克目录（如 `年度回顾`），再用手机夸克 App 打开即可。
 
 ## 夸克授权
 
@@ -158,8 +158,8 @@ node scripts/main.js select --scan out/scan.json --out-dir out
 node scripts/main.js select --scan out/scan.json --pick 6,23,88-90 --out-dir out
 
 # 从夸克目录取材并渲染（默认固定机位、2:3、时间序、左上角整点、BGM+秒表音效），成片回传夸克
-node scripts/main.js run --src-quark "/照片/夸克眼镜" --start 2025-12-11 --end 2026-12-11 \
-  --music "<BGM文件>" --sfx auto --theme day --motion none --out-local "<输出目录>" --out-quark "/年度回顾"
+node scripts/main.js run --src-quark "照片/夸克眼镜" --start 2025-12-11 --end 2026-12-11 \
+  --music "<BGM文件>" --sfx auto --theme day --motion none --out-local "<输出目录>" --out-quark "年度回顾"
 
 # 指定主题、按时长反推张数（30 秒 ÷ 1.2 秒/张 ≈ 25 张），放宽每小时覆盖
 node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2026-12-11 \
@@ -167,8 +167,9 @@ node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2
 
 # 从夸克分享链接导入（转存目录必须为空；建议用根目录下的英文名文件夹）
 # 路径含中文或提示非法字符时，改用 --share-save-fid <fid> / --src-quark-fid <fid>
+# 不要写开头的 /（Git Bash 会转成 Windows 路径）；自己的分享不能转存，直接 --src-quark 取材
 node scripts/main.js run --src-share "<分享链接>" --share-passcode "<提取码>" \
-  --share-save-dir "/queen-my-day-import" --theme food --device-mode any \
+  --share-save-dir "queen-my-day-import" --theme food --device-mode any \
   --start 2025-12-11 --end 2026-12-11 --music "<BGM文件>" --out-local "<输出目录>" --dry-run
 ```
 

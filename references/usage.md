@@ -45,16 +45,18 @@ node scripts/main.js probe
 | 参数 | 说明 |
 | --- | --- |
 | `--src <dir>` | 本地素材目录（可指向单个文件） |
-| `--src-quark <path>` | 夸克目录路径，如 `/照片/夸克眼镜` |
+| `--src-quark <path>` | 夸克目录路径，如 `照片/夸克眼镜` |
 | `--src-quark-fid <fid>` | 直接指定夸克目录 fid（跳过路径解析） |
 | `--src-share <url>` | 夸克分享链接：先把整个分享转存到指定空目录，再按该目录取材 |
 | `--share-passcode <code>` | 分享链接提取码 |
-| `--share-save-dir <path>` | 转存目录路径，必须是空目录；建议用根目录下的英文名，如 `/queen-my-day-import` |
+| `--share-save-dir <path>` | 转存目录路径，必须是空目录；建议用根目录下的英文名，如 `queen-my-day-import` |
 | `--share-save-fid <fid>` | 直接指定转存目录 fid（中文目录或路径含非法字符时用） |
 | `--quark-root-fid <fid>` | 路径解析的起始 fid，默认网盘根目录 |
 | `--quark-cli <path>` | 手动指定官方 `quark-drive.cjs` |
 | `--quark-max-depth <n>` | 夸克递归深度，默认 6 |
 | `--quark-max-items <n>` | 夸克遍历文件上限，默认 50000 |
+
+路径统一按「网盘根目录相对路径」写，**不要加开头的 `/`**：Git Bash 会把 `/queen-my-day-import` 转成 `C:/Program Files/Git/queen-my-day-import`，导致目录解析失败。需要时设置 `MSYS_NO_PATHCONV=1`。
 
 `--src` 与 `--src-quark` 二选一。两者都不指定时，默认只扫夸克「文件 > 我的备份 > 来自：Quark Glasses <型号> 备份」下的目录，其他备份（手机、PC、分享转存等）一律不抓；单个目录列全量约 20-30 秒，因此不要改成遍历整个 `我的备份`。
 
@@ -223,14 +225,14 @@ node scripts/main.js run --src "<本地照片目录>" \
 
 ```bash
 node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2026-12-11 \
-  --music "<BGM文件>" --out-local "<输出目录>" --out-quark "/年度回顾"
+  --music "<BGM文件>" --out-local "<输出目录>" --out-quark "年度回顾"
 ```
 
 ### 5.3 手机端 / 云端，夸克取材 → 夸克成片
 
 ```bash
-node scripts/main.js run --src-quark "/照片/夸克眼镜" --start 2025-12-11 --end 2026-12-11 \
-  --music "<BGM文件>" --sfx auto --out-quark "/年度回顾"
+node scripts/main.js run --src-quark "照片/夸克眼镜" --start 2025-12-11 --end 2026-12-11 \
+  --music "<BGM文件>" --sfx auto --out-quark "年度回顾"
 ```
 
 手机端没有本地文件夹概念；BGM 需要先上传到夸克目录并下载到工作区，或由用户提供沙箱内可访问的文件。
@@ -279,13 +281,13 @@ node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2
 
 ```bash
 # 1) 先在夸克 App 相册多选照片，生成分享链接（可设提取码）
-# 2) 在网盘根目录建一个空文件夹，名字用英文，如 /queen-my-day-import
+# 2) 在网盘根目录建一个空文件夹，名字用英文，如 queen-my-day-import
 node scripts/main.js run --src-share "<分享链接>" --share-passcode "<提取码>" \
-  --share-save-dir "/queen-my-day-import" --theme food --device-mode any \
+  --share-save-dir "queen-my-day-import" --theme food --device-mode any \
   --start 2025-12-11 --end 2026-12-11 --music "<BGM文件>" --out-local "<输出目录>" --dry-run
 
 # 转存后若目录已非空，下一轮直接用 fid 或路径取材
-node scripts/main.js run --src-quark "/queen-my-day-import" --theme food --device-mode any \
+node scripts/main.js run --src-quark "queen-my-day-import" --theme food --device-mode any \
   --start 2025-12-11 --end 2026-12-11 --music "<BGM文件>" --out-local "<输出目录>"
 ```
 
@@ -293,13 +295,15 @@ node scripts/main.js run --src-quark "/queen-my-day-import" --theme food --devic
 - 转存目录必须为空，技能不会清理旧文件；每次导入建议换一个空目录，或先自行清空。
 - 手机照片默认会被设备规则剔除，必须加 `--device-mode any`。
 - 每个目录列全量约 20-30 秒；分享里不要放太多层子目录。
+- 夸克不允许转存**自己发出的分享**（报 `41017`）；素材本来就在自己网盘里时，直接 `--src-quark` 取材，不要走转存。
+- 目录名不要写开头的 `/`，否则 Git Bash 会路径转换。
 
 ## 6. 夸克相关命令
 
 ```bash
 node scripts/main.js quark-browse --path "/照片"          # 看目录结构
 node scripts/main.js quark-browse --fid <fid> --json      # 指定 fid 并用 JSON 输出
-node scripts/main.js quark-upload --file out/year-recap.mp4 --out-quark "/年度回顾"
+node scripts/main.js quark-upload --file out/year-recap.mp4 --out-quark "年度回顾"
 node scripts/main.js quark-login --token <token>          # 不建议在公开聊天里传 token
 ```
 
