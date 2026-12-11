@@ -434,6 +434,80 @@ function ensureQuarkDir(opts, pathStr, options) {
   return { fid: parentFid, path: resolved.join('/') };
 }
 
+function listShare(opts, options) {
+  const o = options || {};
+  if (!o.url) throw new QuarkError('缺少分享链接 URL', 'QUARK_SHARE_URL_MISSING');
+  const size = 100;
+  const files = [];
+  const seen = new Set();
+  const walk = (pdirFid, relDir, depth) => {
+    if (depth > 6) return;
+    for (let page = 1; page <= 500; page++) {
+      const args = [
+        'share-detail', '--url', String(o.url),
+        '--page', String(page), '--size', String(size),
+        '--pdir-fid', String(pdirFid || '0')
+      ];
+      if (o.passcode) args.push('--passcode', String(o.passcode));
+      const res = callQuark(args, opts);
+      const data = (res.result && res.result.data) || {};
+      const pageFiles = Array.isArray(data.files) ? data.files : [];
+      for (const f of pageFiles) {
+        if (!f || !f.fid) continue;
+        const isDir = String(f.file_type) === '0';
+        if (isDir) {
+          const key = `d:${f.fid}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          walk(String(f.fid), path.posix.join(relDir, String(f.filename || '')), depth + 1);
+        } else {
+          const key = `f:${f.fid}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          files.push({
+            fid: String(f.fid),
+            filename: String(f.filename || f.fid),
+            relDir: relDir || '',
+            size: Number(f.size || 0)
+          });
+        }
+      }
+      if (pageFiles.length < size) break;
+    }
+  };
+  walk('0', '', 0);
+  return files;
+}
+
+function downloadShare(opts, options) {
+  const o = options || {};
+  if (!o.outputDir) throw new QuarkError('缺少分享下载的本地目录', 'QUARK_SHARE_OUTPUT_MISSING');
+  const items = listShare(opts, o);
+  if (!items.length) return [];
+  const local = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const relSegments = String(item.relDir || '')
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '.' && s !== '..');
+    const dir = path.join(o.outputDir, ...relSegments);
+    const filename = path.basename(String(item.filename || 'file'));
+    if (o.onProgress) o.onProgress(i + 1, items.length, item);
+    try {
+      local.push(downloadFile(opts, item.fid, dir, filename));
+    } catch (err) {
+      const e = new QuarkError(
+        `分享文件无法直接下载：${filename}（${err.message}）`,
+        'QUARK_SHARE_DIRECT_FAILED'
+      );
+      e.cause = err;
+      throw e;
+    }
+  }
+  return local;
+}
+
 function saveShare(opts, options) {
   const o = options || {};
   if (!o.url) throw new QuarkError('缺少分享链接 URL', 'QUARK_SHARE_URL_MISSING');
@@ -516,6 +590,8 @@ module.exports = {
   resolveQuarkDir,
   ensureQuarkDir,
   createFolder,
+  listShare,
+  downloadShare,
   saveShare,
   downloadFile,
   uploadFiles,

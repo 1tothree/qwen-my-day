@@ -32,10 +32,10 @@ function usage() {
   --src <本地目录>              本地素材目录
   --src-quark <夸克路径>        夸克源目录，例如 /照片/夸克眼镜
   --src-quark-fid <fid>         直接指定夸克源目录 fid
-  --src-share <url>             夸克分享链接：先转存到 --share-save-dir，再按该目录取材
+  --src-share <url>             夸克分享链接：直接下载到本地工作目录，不转存网盘
   --share-passcode <code>       分享链接提取码
-  --share-save-dir <path>       分享转存目录（建议英文路径；必须是空目录；不要写开头的 /）
-  --share-save-fid <fid>        直接指定转存目录 fid（中文目录或路径解析失败时用）
+  --share-save-dir <path>       仅在直接下载失败、同意先转存时使用：空目录（不要写开头的 /）
+  --share-save-fid <fid>        仅在直接下载失败、同意先转存时使用：目标目录 fid
                                 不指定来源时默认只扫「我的备份/来自：Quark Glasses * 备份」，不碰其他备份
   --quark-root-fid <fid>        夸克路径解析的根 fid（默认为网盘根目录）
   --quark-cli <path>            官方 quark-drive.cjs 路径
@@ -299,7 +299,7 @@ function findGlassesBackups(q) {
   return glasses;
 }
 
-const SHARE_SAVE_HINT = '请用 --share-save-dir 指定一个空的夸克目录，例如 "我的备份/queen-my-day-import"（不要写开头的斜杠，Git Bash 会把它转换成 Windows 路径）；技能只往这里转存，不会删除你的文件。';
+const SHARE_SAVE_HINT = '直接下载失败且你同意先转存时，才用 --share-save-dir 指定一个空的夸克目录，例如 "我的备份/queen-my-day-import"（不要写开头的斜杠，Git Bash 会把它转换成 Windows 路径）；技能只往这里转存，不会删除你的文件。';
 
 function importShare(args) {
   const url = String(args['src-share'] || '').trim();
@@ -307,13 +307,37 @@ function importShare(args) {
   if (args.src || args['src-quark'] || args['src-quark-fid']) {
     throw new Error('--src-share 不能与 --src / --src-quark / --src-quark-fid 同时使用');
   }
-  const saveFid = String(args['share-save-fid'] || '').trim();
-  const saveDir = String(args['share-save-dir'] || '').trim();
-  if (!saveFid && !saveDir) {
-    throw new Error(`使用 --src-share 时必须指定 --share-save-dir 或 --share-save-fid。${SHARE_SAVE_HINT}`);
-  }
   const q = quarkOpts(args);
   quarkMod.ensureAuth(q);
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queen-my-day-share-'));
+  util.log(`从分享链接直接下载素材到本地（不转存网盘）：${url}`);
+  try {
+    const files = quarkMod.downloadShare(q, {
+      url,
+      passcode: args['share-passcode'],
+      outputDir: workDir,
+      onProgress: (i, total, item) => util.log(`下载分享素材 ${i}/${total}：${item.filename}`)
+    });
+    if (!files.length) {
+      throw new Error('分享链接里没有可下载的文件。请确认链接有效、提取码正确，且分享内容不是空目录。');
+    }
+    util.log(`已下载 ${files.length} 个文件到本地：${workDir}`);
+    args.src = workDir;
+    delete args['src-share'];
+    return;
+  } catch (err) {
+    const saveFid = String(args['share-save-fid'] || '').trim();
+    const saveDir = String(args['share-save-dir'] || '').trim();
+    if (!saveFid && !saveDir) {
+      throw new Error(
+        `${err.message}\n如果这条分享来自其他账号、官方 CLI 不允许直接下载，可以加 --share-save-dir <空目录> 允许先转存再取材；或者让对方直接把照片发给你。`
+      );
+    }
+    util.log(`直接下载失败，改用转存目录：${err.message}`);
+  }
+
+  const saveFid = String(args['share-save-fid'] || '').trim();
+  const saveDir = String(args['share-save-dir'] || '').trim();
   let dir;
   if (saveFid) dir = { fid: saveFid.replace(/^fid:/i, ''), path: '' };
   else dir = quarkMod.ensureQuarkDir(q, saveDir, { rootFid: args['quark-root-fid'] });
@@ -328,7 +352,7 @@ function importShare(args) {
   } catch (err) {
     if (/41017|禁止转存自己的分享/.test(`${err.code || ''} ${err.message || ''}`)) {
       throw new Error(
-        '夸克不允许转存你自己分享的链接。若素材本来就在你的网盘里，直接用 --src-quark "<目录>" 或 --src-quark-fid <fid> 取材；要验证分享转存，请换一个别人分享的链接。'
+        '夸克不允许转存你自己分享的链接。直接下载通常可用，请去掉 --share-save-dir 重试；素材本来就在你的网盘里时，也可以直接用 --src-quark "<目录>" 或 --src-quark-fid <fid> 取材。'
       );
     }
     throw err;
@@ -339,6 +363,7 @@ function importShare(args) {
   }
   util.log(`已转存 ${items.length} 个文件/文件夹到 ${saveDir || `fid:${dir.fid}`}`);
   args['src-quark-fid'] = dir.fid;
+  delete args['src-share'];
 }
 
 function runScan(args, range, outDir) {
