@@ -1,0 +1,9 @@
+node_modules/
+out/
+*.mp4
+.year-recap-work/
+scan.json
+selection.json
+selection-order.txt
+candidates.*
+storyboard.*
