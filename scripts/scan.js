@@ -178,6 +178,52 @@ function makeRecord(base, time, device, options) {
   return rec;
 }
 
+function dedupeAndIndex(records, skipped) {
+  const stats = skipped || {};
+  const byStem = new Map();
+  for (const rec of records) {
+    const old = byStem.get(rec.stem);
+    if (!old) {
+      byStem.set(rec.stem, rec);
+    } else if (rec.size > old.size) {
+      old.kept = false;
+      old.rejectReason = 'duplicate-stem';
+      byStem.set(rec.stem, rec);
+      stats.duplicate = (stats.duplicate || 0) + 1;
+    } else {
+      rec.kept = false;
+      rec.rejectReason = 'duplicate-stem';
+      stats.duplicate = (stats.duplicate || 0) + 1;
+    }
+  }
+
+  const bySecond = new Map();
+  for (const rec of byStem.values()) {
+    if (!rec.kept) continue;
+    const key = String(rec.capturedMs);
+    const old = bySecond.get(key);
+    if (!old) {
+      bySecond.set(key, rec);
+    } else if (rec.size > old.size) {
+      old.kept = false;
+      old.rejectReason = 'duplicate-second';
+      bySecond.set(key, rec);
+      stats.duplicate = (stats.duplicate || 0) + 1;
+    } else {
+      rec.kept = false;
+      rec.rejectReason = 'duplicate-second';
+      stats.duplicate = (stats.duplicate || 0) + 1;
+    }
+  }
+
+  const finalList = Array.from(bySecond.values());
+  finalList.sort((a, b) => a.capturedMs - b.capturedMs);
+  for (let i = 0; i < finalList.length; i++) {
+    finalList[i].index = i + 1;
+  }
+  return finalList;
+}
+
 function scanLocal(options) {
   const opts = options || {};
   const root = path.resolve(opts.root);
@@ -193,9 +239,8 @@ function scanLocal(options) {
     files = walkFiles(root);
   }
 
-  const candidates = [];
+  const records = [];
   const skipped = { notImage: 0, outOfRange: 0, screenshot: 0, otherDevice: 0, noTime: 0, outsideRoot: 0, duplicate: 0 };
-  const seen = new Map();
   for (const file of files) {
     const lower = file.path.toLowerCase();
     if (excludeRoots.some((x) => lower.startsWith(x + path.sep) || lower === x)) {
@@ -234,48 +279,10 @@ function scanLocal(options) {
     }, time, device, opts);
     rec.stem = normalizeStem(file.name);
     rec.kept = true;
-    const key = rec.stem;
-    const old = seen.get(key);
-    if (!old) {
-      seen.set(key, rec);
-    } else if (rec.size > old.size) {
-      old.kept = false;
-      old.rejectReason = 'duplicate-stem';
-      seen.set(key, rec);
-      skipped.duplicate++;
-    } else {
-      rec.kept = false;
-      rec.rejectReason = 'duplicate-stem';
-      skipped.duplicate++;
-    }
+    records.push(rec);
   }
 
-  let kept = Array.from(seen.values()).filter((x) => x.kept);
-  kept.sort((a, b) => a.capturedMs - b.capturedMs);
-  const bySecond = new Map();
-  const finalList = [];
-  for (const rec of kept) {
-    const key = String(rec.capturedMs);
-    const old = bySecond.get(key);
-    if (!old) {
-      bySecond.set(key, rec);
-    } else if (rec.size > old.size) {
-      old.kept = false;
-      old.rejectReason = 'duplicate-second';
-      bySecond.set(key, rec);
-      skipped.duplicate++;
-    } else {
-      rec.kept = false;
-      rec.rejectReason = 'duplicate-second';
-      skipped.duplicate++;
-    }
-  }
-  for (const rec of bySecond.values()) finalList.push(rec);
-  finalList.sort((a, b) => a.capturedMs - b.capturedMs);
-  for (let i = 0; i < finalList.length; i++) {
-    finalList[i].index = i + 1;
-    candidates.push(finalList[i]);
-  }
+  const candidates = dedupeAndIndex(records, skipped);
 
   return {
     source: 'local',
@@ -293,9 +300,8 @@ function scanQuarkEntries(options) {
   const entries = opts.entries || [];
   const startMs = opts.startMs;
   const endMs = opts.endMs;
-  const candidates = [];
+  const records = [];
   const skipped = { notImage: 0, outOfRange: 0, screenshot: 0, otherDevice: 0, noTime: 0, duplicate: 0, noFid: 0 };
-  const seen = new Map();
   for (const entry of entries) {
     const name = entry.filename || entry.name || '';
     if (!entry.fid) { skipped.noFid++; continue; }
@@ -344,43 +350,11 @@ function scanQuarkEntries(options) {
     }, time, device, opts);
     rec.stem = normalizeStem(name);
     rec.kept = true;
-    const old = seen.get(rec.stem);
-    if (!old) seen.set(rec.stem, rec);
-    else if (rec.size > old.size) {
-      old.kept = false;
-      old.rejectReason = 'duplicate-stem';
-      seen.set(rec.stem, rec);
-      skipped.duplicate++;
-    } else {
-      rec.kept = false;
-      rec.rejectReason = 'duplicate-stem';
-      skipped.duplicate++;
-    }
+    records.push(rec);
   }
-  const kept = Array.from(seen.values()).filter((x) => x.kept);
-  kept.sort((a, b) => a.capturedMs - b.capturedMs);
-  const bySecond = new Map();
-  for (const rec of kept) {
-    const key = String(rec.capturedMs);
-    const old = bySecond.get(key);
-    if (!old) bySecond.set(key, rec);
-    else if (rec.size > old.size) {
-      old.kept = false;
-      old.rejectReason = 'duplicate-second';
-      bySecond.set(key, rec);
-      skipped.duplicate++;
-    } else {
-      rec.kept = false;
-      rec.rejectReason = 'duplicate-second';
-      skipped.duplicate++;
-    }
-  }
-  const finalList = Array.from(bySecond.values());
-  finalList.sort((a, b) => a.capturedMs - b.capturedMs);
-  for (let i = 0; i < finalList.length; i++) {
-    finalList[i].index = i + 1;
-    candidates.push(finalList[i]);
-  }
+
+  const candidates = dedupeAndIndex(records, skipped);
+
   return {
     source: 'quark',
     root: opts.root || '',

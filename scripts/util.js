@@ -6,10 +6,28 @@ const os = require('os');
 const { spawnSync, spawn } = require('child_process');
 
 const BOOL_FLAGS = new Set([
-  'help', 'json', 'auto', 'keep-work', 'overwrite', 'verbose', 'no-music',
-  'probe-only', 'skip-score', 'publish-video-only', 'keep-screenshots',
-  'dry-run', 'no-upload', 'debug'
+  'help', 'json', 'keep-work', 'overwrite', 'verbose', 'no-music',
+  'skip-score', 'keep-screenshots', 'dry-run', 'no-upload', 'debug'
 ]);
+
+const REDACT_PATTERNS = [
+  [/(--token\s+)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***'],
+  [/(--share-passcode\s+)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***'],
+  [/(\b(?:share[_-]?passcode|passcode)\s*=\s*)("[^"]*"|'[^']*'|[^\s&;]+)/gi, '$1***'],
+  [/(\btoken\s*=\s*)("[^"]*"|'[^']*'|[^\s&;]+)/gi, '$1***'],
+  [/(\bcookie\s*[:=]\s*)[^\r\n]*/gi, '$1***'],
+  [/(\bauthorization\s*[:=]\s*)[^\r\n]*/gi, '$1***'],
+  [/(\bbearer\s+)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1***']
+];
+
+function redactSensitive(text) {
+  if (text === undefined || text === null) return text;
+  let s = String(text);
+  for (const [re, replacement] of REDACT_PATTERNS) {
+    s = s.replace(re, replacement);
+  }
+  return s;
+}
 
 function parseArgs(argv) {
   const out = { _: [] };
@@ -150,7 +168,17 @@ function walkFiles(root, options) {
   return result;
 }
 
+const binCache = new Map();
+
 function findBin(envVar, name, candidates) {
+  const cacheKey = `${envVar}\u0000${name}`;
+  if (binCache.has(cacheKey)) return binCache.get(cacheKey);
+  const resolved = findBinUncached(envVar, name, candidates);
+  binCache.set(cacheKey, resolved);
+  return resolved;
+}
+
+function findBinUncached(envVar, name, candidates) {
   const explicit = process.env[envVar];
   if (explicit && fs.existsSync(explicit)) return explicit;
   const all = [];
@@ -158,6 +186,8 @@ function findBin(envVar, name, candidates) {
   all.push(...(candidates || []));
   all.push(name);
   for (const candidate of all) {
+    const hasSeparator = typeof candidate === 'string' && (candidate.includes('/') || candidate.includes('\\'));
+    if (hasSeparator && !fs.existsSync(candidate)) continue;
     try {
       const res = spawnSync(candidate, ['-version'], { encoding: 'utf8', timeout: 8000 });
       if (res.status === 0) return candidate;
@@ -222,15 +252,30 @@ function run(cmd, args, opts) {
 
 function runAsync(cmd, args, opts) {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, Object.assign({
-      windowsHide: true
-    }, opts || {}));
+    const options = Object.assign({ windowsHide: true }, opts || {});
+    const timeoutMs = Number(options.timeout) || 0;
+    delete options.timeout;
+    let settled = false;
+    let timer = null;
     let stdout = '';
     let stderr = '';
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(result);
+    };
+    const child = spawn(cmd, args, options);
     child.stdout.on('data', (d) => { stdout += d.toString(); });
     child.stderr.on('data', (d) => { stderr += d.toString(); });
-    child.on('error', (err) => resolve({ code: -1, stdout, stderr: stderr + '\n' + err.message }));
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch (_) {}
+        finish({ code: -1, stdout, stderr: stderr + '\nTIMEOUT' });
+      }, timeoutMs);
+    }
+    child.on('error', (err) => finish({ code: -1, stdout, stderr: stderr + '\n' + err.message }));
+    child.on('close', (code) => finish({ code, stdout, stderr }));
   });
 }
 
@@ -303,6 +348,7 @@ function resolveCjkFont(explicit) {
 
 module.exports = {
   parseArgs,
+  redactSensitive,
   formatTimestamp,
   formatDateOnly,
   addMonths,

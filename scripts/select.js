@@ -40,7 +40,7 @@ async function scoreOne(ffmpeg, rec, timeoutMs) {
     '-vf', 'scale=512:-1,blurdetect,signalstats,metadata=print',
     '-frames:v', '1', '-f', 'null', '-'
   ];
-  const res = await runAsync(ffmpeg, args);
+  const res = await runAsync(ffmpeg, args, { timeout: timeoutMs || 20000 });
   const text = `${res.stderr || ''}\n${res.stdout || ''}`;
   const blurMatch = text.match(/blur mean:\s*([0-9.]+)/);
   const yavgMatch = text.match(/lavfi\.signalstats\.YAVG=([0-9.]+)/);

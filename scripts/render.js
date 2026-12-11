@@ -18,6 +18,12 @@ function uniqueOutputPath(file, overwrite) {
   throw new Error(`无法生成不重复的输出文件名：${file}`);
 }
 
+function numberOr(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 function probeVideo(ffprobe, file) {
   const res = run(ffprobe, [
     '-v', 'error', '-select_streams', 'v:0',
@@ -83,7 +89,32 @@ function buildFilterScript(shots, options) {
   const fps = opts.fps;
   const xfade = opts.xfade;
   const motion = opts.motion || 'none';
+  const wm = opts.watermark || null;
+  const wmCount = wm ? (wm.left ? 1 : 0) + (wm.right ? 1 : 0) : 0;
   const lines = [];
+
+  // 水印输入流：先统一缩放 / 调透明度，再按镜头数分发，避免每个镜头重复处理
+  if (wm) {
+    const wmLIdx = shots.length;
+    const wmRIdx = wmLIdx + (wm.left ? 1 : 0);
+    if (wm.left) {
+      const head = `[${wmLIdx}:v]scale=${wm.leftWidth}:-1,format=rgba,colorchannelmixer=aa=${wm.opacity}`;
+      if (shots.length > 1) {
+        lines.push(`${head},split=${shots.length}${shots.map((_, i) => `[wmL${i}]`).join('')}`);
+      } else {
+        lines.push(`${head}[wmL0]`);
+      }
+    }
+    if (wm.right) {
+      const head = `[${wmRIdx}:v]scale=${wm.rightWidth}:-1,format=rgba,colorchannelmixer=aa=${wm.opacity}`;
+      if (shots.length > 1) {
+        lines.push(`${head},split=${shots.length}${shots.map((_, i) => `[wmR${i}]`).join('')}`);
+      } else {
+        lines.push(`${head}[wmR0]`);
+      }
+    }
+  }
+
   for (let i = 0; i < shots.length; i++) {
     const frames = shots[i].frames;
     const denom = Math.max(1, frames - 1);
@@ -133,21 +164,52 @@ function buildFilterScript(shots, options) {
         y = `'(ih-ih/zoom)*on/${denom}'`;
       }
     }
-    let base;
+    const hasDraw = opts.timestampMode !== 'off';
+    let drawExpr = '';
+    if (hasDraw) {
+      const tsX = opts.timestampPos === 'right' ? 'w-tw-48' : '48';
+      drawExpr = `drawtext=fontfile=font.ttf:textfile=${shots[i].textFile}:fontcolor=white:fontsize=42:box=1:boxcolor=black@0.45:boxborderw=14:x=${tsX}:y=64`;
+      if (i > 0) drawExpr += `:enable='gte(t,${xfade})'`;
+    }
+    // 固定机位直接复制首帧，跳过 zoompan 的逐帧缩放，减少耗时和重采样损耗
+    const motionChain = motion === 'none'
+      ? `loop=loop=${frames - 1}:size=1:start=0,setpts=N/(${fps}*TB)`
+      : `zoompan=z=${z}:x=${x}:y=${y}:d=${frames}:s=${W}x${H}:fps=${fps}`;
+
     if (opts.fit === 'crop') {
-      base = `[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`;
+      // 方案 B：先铺满裁切并做运镜，再贴水印，最后画时间戳
+      const base = `[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}`;
+      if (!wm) {
+        lines.push(`${base},${motionChain}${hasDraw ? ',' + drawExpr : ''}[v${i}]`);
+        continue;
+      }
+      lines.push(`${base},${motionChain}[base${i}]`);
+      let src = `base${i}`;
+      const leftOut = wm.right ? `wmA${i}` : (hasDraw ? `wmT${i}` : `v${i}`);
+      lines.push(`[${src}][wmL${i}]overlay=x=${wm.margin}:y=H-h-${wm.margin}[${leftOut}]`);
+      src = leftOut;
+      if (wm.right) {
+        const rightOut = hasDraw ? `wmB${i}` : `v${i}`;
+        lines.push(`[${src}][wmR${i}]overlay=x=W-w-${wm.margin}:y=H-h-${wm.margin}[${rightOut}]`);
+        src = rightOut;
+      }
+      if (hasDraw) lines.push(`[${src}]${drawExpr}[v${i}]`);
     } else {
+      // 模糊填充：水印贴在原照片前景层，无论原图比例如何都锁死在照片自身的左下/右下角
       lines.push(`[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=24:4[bg${i}]`);
       lines.push(`[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease[fg${i}]`);
-      base = `[bg${i}][fg${i}]overlay=(W-w)/2:(H-h)/2`;
+      let fg = `fg${i}`;
+      if (wm) {
+        const leftOut = wm.right ? `fgA${i}` : `fgw${i}`;
+        lines.push(`[${fg}][wmL${i}]overlay=x=${wm.margin}:y=H-h-${wm.margin}[${leftOut}]`);
+        fg = leftOut;
+        if (wm.right) {
+          lines.push(`[${fg}][wmR${i}]overlay=x=W-w-${wm.margin}:y=H-h-${wm.margin}[fgw${i}]`);
+          fg = `fgw${i}`;
+        }
+      }
+      lines.push(`[bg${i}][${fg}]overlay=(W-w)/2:(H-h)/2,${motionChain}${hasDraw ? ',' + drawExpr : ''}[v${i}]`);
     }
-    let chain = `${base},zoompan=z=${z}:x=${x}:y=${y}:d=${frames}:s=${W}x${H}:fps=${fps}`;
-    if (opts.timestampMode !== 'off') {
-      const tsX = opts.timestampPos === 'right' ? 'w-tw-48' : '48';
-      chain += `,drawtext=fontfile=font.ttf:textfile=${shots[i].textFile}:fontcolor=white:fontsize=42:box=1:boxcolor=black@0.45:boxborderw=14:x=${tsX}:y=64`;
-      if (i > 0) chain += `:enable='gte(t,${xfade})'`;
-    }
-    lines.push(`${chain}[v${i}]`);
   }
 
   let last = 'v0';
@@ -161,7 +223,7 @@ function buildFilterScript(shots, options) {
   lines.push(`[${last}]fade=t=in:st=0:d=0.4,fade=t=out:st=${fadeOutStart.toFixed(3)}:d=0.5[vout]`);
 
   const audioOuts = [];
-  let inputIndex = shots.length;
+  let inputIndex = shots.length + wmCount;
   let musicIdx = -1;
   let sfxIdx = -1;
   if (opts.music) musicIdx = inputIndex++;
@@ -204,6 +266,43 @@ async function renderVideo(options) {
   const bgmVolume = opts.bgmVolume === undefined ? 0.8 : Number(opts.bgmVolume);
   const sfxVolume = opts.sfxVolume === undefined ? 0.45 : Number(opts.sfxVolume);
   const targetShots = shots.length;
+
+  const watermarkMode = opts.watermarkMode === undefined || opts.watermarkMode === null || opts.watermarkMode === ''
+    ? 'both'
+    : String(opts.watermarkMode).trim().toLowerCase();
+  if (!['both', 'left', 'off'].includes(watermarkMode)) {
+    throw new Error('水印模式只能是 both（双水印）、left（仅左下角）或 off（关闭水印）');
+  }
+  const watermarkScale = numberOr(opts.watermarkScale, 0.075);
+  if (!(watermarkScale >= 0.03 && watermarkScale <= 0.35)) {
+    throw new Error('--watermark-scale 应在 0.03 ~ 0.35 之间（默认 0.075）');
+  }
+  const watermarkMargin = numberOr(opts.watermarkMargin, 24);
+  if (!(watermarkMargin >= 0)) {
+    throw new Error('--watermark-margin 应为不小于 0 的像素值（默认 24）');
+  }
+  const watermarkOpacity = numberOr(opts.watermarkOpacity, 0.9);
+  if (!(watermarkOpacity >= 0.05 && watermarkOpacity <= 1)) {
+    throw new Error('--watermark-opacity 应在 0.05 ~ 1.0 之间（默认 0.9）');
+  }
+  const wmLeftEnabled = watermarkMode === 'both' || watermarkMode === 'left';
+  const wmRightEnabled = watermarkMode === 'both';
+  const wmLeftPath = path.resolve(opts.watermarkLeft || path.join(__dirname, '..', 'assets', 'watermark-left.png'));
+  const wmRightPath = path.resolve(opts.watermarkRight || path.join(__dirname, '..', 'assets', 'watermark-right.png'));
+  if (wmLeftEnabled && !fs.existsSync(wmLeftPath)) {
+    throw new Error(`左下水印文件不存在：${wmLeftPath}；可用 --watermark-left 指定图片，或用 --watermark off 关闭水印`);
+  }
+  if (wmRightEnabled && !fs.existsSync(wmRightPath)) {
+    throw new Error(`右下水印文件不存在：${wmRightPath}；可用 --watermark-right 指定图片，或用 --watermark off 关闭水印`);
+  }
+  const watermark = wmLeftEnabled ? {
+    left: true,
+    right: wmRightEnabled,
+    leftWidth: Math.max(8, Math.round(width * watermarkScale * 0.72)),
+    rightWidth: Math.max(8, Math.round(width * watermarkScale * 2.6)),
+    opacity: watermarkOpacity,
+    margin: watermarkMargin
+  } : null;
 
   const cutTimes = Array.isArray(opts.cutTimes) && opts.cutTimes.length ? opts.cutTimes.map(Number) : null;
   let clipDuration = 0;
@@ -289,13 +388,16 @@ async function renderVideo(options) {
 
   const filterScript = buildFilterScript(shots, {
     width, height, fps, xfade, clipDuration, totalDuration, offsets, motion,
-    timestampMode, timestampPos, fit, music: !!music, bgmVolume, sfx: !!sfxPath, sfxVolume
+    timestampMode, timestampPos, fit, music: !!music, bgmVolume, sfx: !!sfxPath, sfxVolume,
+    watermark
   });
   writeText(path.join(workDir, 'filter.txt'), filterScript);
 
   const outFile = uniqueOutputPath(path.resolve(opts.outFile || path.join(outDir, 'year-recap.mp4')), opts.overwrite);
   const args = ['-hide_banner', '-y'];
   for (const shot of shots) args.push('-i', path.resolve(shot.absPath));
+  if (wmLeftEnabled) args.push('-i', wmLeftPath);
+  if (wmRightEnabled) args.push('-i', wmRightPath);
   if (music) {
     args.push('-stream_loop', '-1', '-i', path.resolve(music));
   }
@@ -315,7 +417,8 @@ async function renderVideo(options) {
   args.push('-progress', 'pipe:1', '-nostats');
   args.push(outFile);
 
-  log(`开始渲染：${shots.length} 个镜头，${cutTimes ? `按 ${cutTimes.length} 个卡点切镜` : `单片 ${clipDuration.toFixed(3)}s`}，总长 ${totalDuration.toFixed(3)}s，${width}x${height}@${fps}，${fit === 'crop' ? '2:3 裁切' : '模糊填充'}，运镜=${motion}${sfxMode === 'auto' ? '，音效踩点' : ''}`);
+  const wmLabel = watermarkMode === 'off' ? '关闭' : (watermarkMode === 'left' ? '左下' : '左下+右下');
+  log(`开始渲染：${shots.length} 个镜头，${cutTimes ? `按 ${cutTimes.length} 个卡点切镜` : `单片 ${clipDuration.toFixed(3)}s`}，总长 ${totalDuration.toFixed(3)}s，${width}x${height}@${fps}，${fit === 'crop' ? '2:3 裁切' : '模糊填充'}，运镜=${motion}，水印=${wmLabel}${sfxMode === 'auto' ? '，音效踩点' : ''}`);
   try {
     await runFfmpeg(ffmpeg, args, {
       cwd: workDir,
@@ -341,6 +444,7 @@ async function renderVideo(options) {
     sfx: sfxPath || null,
     sfxSynced: sfxMode === 'auto',
     fit,
+    watermark: watermarkMode,
     workDir: opts.keepWork ? workDir : null
   };
 }

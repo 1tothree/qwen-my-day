@@ -26,18 +26,88 @@ function readMeta(file) {
     const size = Math.min(stat.size, 768 * 1024);
     const buf = Buffer.alloc(size);
     fs.readSync(fd, buf, 0, size, 0);
-    if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return empty;
-    const meta = Object.assign({}, empty);
-    parseJpegSegments(buf, meta);
-    const exifDate = parseExifDate(meta.dateTimeOriginal || meta.dateTime);
-    meta.exifDate = exifDate ? exifDate.getTime() : null;
-    return meta;
+    if (buf.length < 4) return empty;
+    if (buf[0] === 0xff && buf[1] === 0xd8) {
+      const meta = Object.assign({}, empty);
+      parseJpegSegments(buf, meta);
+      const exifDate = parseExifDate(meta.dateTimeOriginal || meta.dateTime);
+      meta.exifDate = exifDate ? exifDate.getTime() : null;
+      return meta;
+    }
+    if (isPng(buf)) {
+      const meta = Object.assign({}, empty);
+      parsePng(buf, meta);
+      return meta;
+    }
+    if (isWebp(buf)) {
+      const meta = Object.assign({}, empty);
+      parseWebp(buf, meta);
+      return meta;
+    }
+    return empty;
   } catch (_) {
     return empty;
   } finally {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch (_) {}
     }
+  }
+}
+
+function isPng(buf) {
+  return buf.length >= 8 &&
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a;
+}
+
+function isWebp(buf) {
+  return buf.length >= 12 &&
+    buf.toString('latin1', 0, 4) === 'RIFF' &&
+    buf.toString('latin1', 8, 12) === 'WEBP';
+}
+
+function parsePng(buf, meta) {
+  let pos = 8;
+  while (pos + 8 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    if (type === 'IHDR') {
+      if (pos + 16 > buf.length) return;
+      const w = buf.readUInt32BE(pos + 8);
+      const h = buf.readUInt32BE(pos + 12);
+      if (w > 0 && h > 0) { meta.width = w; meta.height = h; }
+      return;
+    }
+    if (len > buf.length - pos - 8) return;
+    pos += 12 + len;
+  }
+}
+
+function parseWebp(buf, meta) {
+  let pos = 12;
+  while (pos + 8 <= buf.length) {
+    const fourcc = buf.toString('latin1', pos, pos + 4);
+    const size = buf.readUInt32LE(pos + 4);
+    const data = pos + 8;
+    if (fourcc === 'VP8X' && data + 10 <= buf.length) {
+      const w = buf.readUIntLE(data + 4, 3) + 1;
+      const h = buf.readUIntLE(data + 7, 3) + 1;
+      if (w > 0 && h > 0) { meta.width = w; meta.height = h; return; }
+    } else if (fourcc === 'VP8 ' && data + 10 <= buf.length) {
+      if (buf[data + 3] === 0x9d && buf[data + 4] === 0x01 && buf[data + 5] === 0x2a) {
+        const w = buf.readUInt16LE(data + 6) & 0x3fff;
+        const h = buf.readUInt16LE(data + 8) & 0x3fff;
+        if (w > 0 && h > 0) { meta.width = w; meta.height = h; return; }
+      }
+    } else if (fourcc === 'VP8L' && data + 5 <= buf.length) {
+      if (buf[data] === 0x2f) {
+        const bits = buf.readUInt32LE(data + 1);
+        const w = (bits & 0x3fff) + 1;
+        const h = ((bits >> 14) & 0x3fff) + 1;
+        if (w > 0 && h > 0) { meta.width = w; meta.height = h; return; }
+      }
+    }
+    pos = data + size + (size & 1);
   }
 }
 

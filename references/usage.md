@@ -2,7 +2,7 @@
 
 ## 1. 安装与运行环境
 
-- 适用客户端：**千问办公（QwenWork）桌面端**（需要本地 Node/ffmpeg 与文件访问）。技能存放目录为 `~/.qwenworkcn/skills/`（Windows：`C:\Users\<用户名>\.qwenworkcn\skills\`）。网页端、钉钉入口、千问办公手机 App、千问 App 均不在本 Skill 的支持范围；其他客户端是否支持由官方决定。手机端只看成片（可让 PC 渲染后上传夸克目录）。
+- 适用客户端：**桌面端**（需要本地 Node/ffmpeg 与文件访问）。官方支持千问办公（QwenWork）桌面端，技能存放目录为 `~/.qwenworkcn/skills/`（Windows：`C:\Users\<用户名>\.qwenworkcn\skills\`）。同时兼容其他遵循本地 Node.js 与技能目录规范的桌面 AI 办公/编程客户端，例如 WorkBuddy、Qoder / Q Code、OpenClaw / Codex、Antigravity 等——它们会各自检索自己 `skills` 目录下的夸克 CLI，把技能装到对应目录即可。网页端、钉钉入口、千问办公手机 App、千问 App 均不在本 Skill 的支持范围；其他客户端是否支持以各自官方说明为准。手机端只看成片（可让 PC 渲染后上传夸克目录）。
 - 手动安装（官方文档：[技能-千问办公](https://help.aliyun.com/zh/qwenwork/skills-3)）：左侧导航「扩展」→「技能」→「安装技能」，上传 `SKILL.md` 及辅助文件；也可以把整个 `queen-my-day` 文件夹放进上述目录，或把 zip 解压到该目录（zip 顶层目录名即技能名）。
 - 运行时只需要 **Node.js >= 18**；渲染需要 **ffmpeg / ffprobe**（建议 6.0 以上，9.x 已测试）。
 - ffmpeg 检测顺序：环境变量 `FFMPEG_PATH` / `FFPROBE_PATH` → PATH → 常见安装路径（`C:\Program Files\ffmpeg\bin`、`D:\Program Files\FFmpeg\bin` 等）。
@@ -39,6 +39,7 @@ node scripts/main.js probe
 4. **运镜**：必须问一次固定机位还是动态。默认固定机位 `none`；`push` 慢推、`punch` 切点冲击；用户说「跟着主题走」用 `--motion theme`（动感/快节奏→`punch`，慢节奏/叙事/旅游/美食→`push`，Queen My Day→`none`）。
 5. **画面填充（必须问一次）**：问用户 2:3 画面要「全画面 + 模糊背景」（`--fit blur`，照片完整显示、上下补模糊）还是「放大裁切铺满」（`--fit crop`，没有模糊边、但会裁掉部分构图）。用户没明确选择不要替他决定；说「你定」或不确定时用 `blur`，并在最终参数里告诉用户选了哪种。
 6. **BGM / 输出**：BGM 由用户提供，并提醒按主题选节奏（动感 120-140 BPM，慢节奏/叙事 60-90，旅游/美食 90-120）；没有就 `--no-music`。再确认输出到本地还是夸克。
+7. **水印**：成片默认带双水印（`--watermark both`），不需要单独询问；只有用户主动说「不要水印」「只留左下角」或要换自定义水印时才改。
 
 ### 3.1 素材来源
 
@@ -141,6 +142,12 @@ score = sharp × 分辨率系数 × 曝光系数 × 文件大小系数
 | `--timestamp` | `clock` | 时间戳：`clock`=仅整点 `13:00`；`hour`=日期+小时；`minute`；`second`；`off` |
 | `--timestamp-pos` | `left` | `left`=左上角；`right`=右上角 |
 | `--font` | 自动探测 | 时间戳字体（.ttf/.ttc） |
+| `--watermark` | `both` | 水印开关：`both`=左下角 + 右下角 `Quark Glasses`（默认）；`left`=只留左下角；`off`=关闭 |
+| `--watermark-left` | `assets/watermark-left.png` | 左下角水印 PNG，可换成自定义图片 |
+| `--watermark-right` | `assets/watermark-right.png` | 右下角 `Quark Glasses` 水印 PNG，可换成自定义图片 |
+| `--watermark-scale` | `0.075` | 水印缩放比例，相对画面短边（0.075 ≈ 短边的 7.5%） |
+| `--watermark-margin` | `24` | 水印距画面边缘的像素边距 |
+| `--watermark-opacity` | `0.9` | 水印不透明度（0-1） |
 | `--music` | 必填 | BGM 文件；不想加音乐时用 `--no-music` |
 | `--bgm-volume` | 0.8 | BGM 音量（0-2） |
 | `--sfx` | `off` | 叠加音效：`auto`=内置自制秒表滴答声；或指定音频文件；`off` 关闭 |
@@ -155,7 +162,7 @@ score = sharp × 分辨率系数 × 曝光系数 × 文件大小系数
 
 成片顺序：默认按「一天」叙事——起点是选中照片中 24 小时内**最早的时间点**（例如最早一张是 05:40，片子就从 05:40 开始），之后按钟表时间推进，**0 点照片固定排在片尾作为结尾**；不再固定从 06:00 开始。同一时间按拍摄时间先后。需要按完整日期排序时用 `--order date`。
 
-单镜头画面（`--fit blur`）：背景 = 原图放大铺满 + `boxblur` 模糊；前景 = 等比缩放居中。默认 `--motion none` 固定机位，画面不推不拉不横移；`push` 每张同方向缓慢推近到 1.08，`pull` 从 1.08 缓慢回到 1.0，`punch` 在每个切点从 1.10 快速落回 1.0 再保持；`theme` 按主题自动选（见 3.0）；`auto` 为旧版 5 种交替（含左右平移，容易产生"左飘右飘"）。`--fit crop` 时跳过模糊背景，直接把原图放大裁切到 2:3 再应用运镜。时间戳默认画在左上角（非首镜头延迟 0.25s 显示，避免转场时两个时间戳叠加）。
+单镜头画面（`--fit blur`）：背景 = 原图放大铺满 + `boxblur` 模糊；前景 = 等比缩放居中。默认 `--motion none` 固定机位，画面不推不拉不横移；`push` 每张同方向缓慢推近到 1.08，`pull` 从 1.08 缓慢回到 1.0，`punch` 在每个切点从 1.10 快速落回 1.0 再保持；`theme` 按主题自动选（见 3.0）；`auto` 为旧版 5 种交替（含左右平移，容易产生"左飘右飘"）。`--fit crop` 时跳过模糊背景，直接把原图放大裁切到 2:3 再应用运镜。时间戳默认画在左上角（非首镜头延迟 0.25s 显示，避免转场时两个时间戳叠加）。双水印默认开启：`--fit blur` 时左下角水印与右下角 `Quark Glasses` 水印精确贴在**原照片**的左下角与右下角（跟随前景照片的实际边界，不贴到模糊背景的画布边缘）；`--fit crop` 时贴在裁切后画面的左下角与右下角，并随镜头切换淡入淡出。
 
 音频：BGM 循环裁到总长，1s 淡入、1.2s 淡出；有音效时与 BGM 混音（`amix normalize=0`）后再统一编码。输出 H.264 + AAC 192k、`yuv420p`、`+faststart`。
 
@@ -170,6 +177,32 @@ node scripts/sfx.js --out "assets/stopwatch-tick.wav" --seconds 12 --interval 0.
 ```
 
 `--interval 0.5` 表示每 0.5 秒一次（滴答滴答）；`1` 表示每秒一次。渲染时用 `--sfx auto` 启用踩点音效，或用 `--sfx <你的.wav>` 指定其他音效（文件模式会循环播放，不踩点）。
+
+### 3.5.2 双水印
+
+成片默认带双水印（`--watermark both`）：左下角水印 + 右下角 `Quark Glasses` 水印，默认读取内置 `assets/watermark-left.png` / `assets/watermark-right.png`，不依赖网络和第三方素材。
+
+贴图位置随 `--fit` 变化：
+
+- `--fit blur`（边缘模糊填充，默认）：水印精确贴在**原照片**的左下角与右下角。也就是说水印跟着前景照片的真实边界走，不会跑到上下模糊背景的外沿。
+- `--fit crop`（放大裁切铺满）：水印贴在裁切后画面的左下角与右下角，随镜头切换一起淡入淡出，不会在转场瞬间突然出现。
+
+常用调整：
+
+```bash
+# 只留左下角水印
+node scripts/main.js render --out-dir out --music "<BGM文件>" --watermark left
+
+# 关闭双水印
+node scripts/main.js render --out-dir out --music "<BGM文件>" --watermark off
+
+# 换成自定义水印，并调大一点、靠边一点
+node scripts/main.js render --out-dir out --music "<BGM文件>" \
+  --watermark-left "assets/my-left.png" --watermark-right "assets/my-right.png" \
+  --watermark-scale 0.09 --watermark-margin 32 --watermark-opacity 0.85
+```
+
+`--watermark-scale` 是相对画面短边的比例（0.075 ≈ 短边的 7.5%），换画幅（如 2K `--width 1440 --height 2160`）时水印大小会等比跟着变，不用重新调；`--watermark-margin` 以像素计；`--watermark-opacity` 取 0-1，默认 0.9 略微透出底图。
 
 ### 3.6 输出
 
@@ -295,6 +328,21 @@ node scripts/main.js run --src-share "<分享链接>" --share-passcode "<提取�
 - 如果官方 CLI 拒绝直连下载（常见于他人分享），技能会停下来提示；只有你同意后，才加 `--share-save-dir <空目录>` 先转存再取材。
 - 目录名不要写开头的 `/`，否则 Git Bash 会路径转换。
 - 分享里子目录多时下载会逐个进行；照片数量多时耐心等待。
+
+### 5.9 调整或关闭双水印
+
+```bash
+# 默认就是双水印，无需额外参数；想关掉或只留一侧：
+node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2026-12-11 \
+  --music "<BGM文件>" --watermark off --out-local "<输出目录>"
+
+# 换自定义水印并微调大小、边距、透明度
+node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2026-12-11 \
+  --music "<BGM文件>" \
+  --watermark-left "assets/my-left.png" --watermark-right "assets/my-right.png" \
+  --watermark-scale 0.09 --watermark-margin 32 --watermark-opacity 0.85 \
+  --out-local "<输出目录>"
+```
 
 ## 6. 夸克相关命令
 

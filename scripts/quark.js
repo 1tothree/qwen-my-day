@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { log } = require('./util');
+const { log, redactSensitive } = require('./util');
 
 class QuarkError extends Error {
   constructor(message, code) {
@@ -29,11 +29,17 @@ function findQuarkCli(explicit, options) {
   const roots = [
     process.env.QWENWORK_SKILLS_DIR,
     process.env.WORKBUDDY_SKILLS_DIR,
+    process.env.QODER_SKILLS_DIR,
+    process.env.OPENCLAW_SKILLS_DIR,
+    process.env.CODEX_SKILLS_DIR,
     path.join(os.homedir(), '.qwenworkcn', 'skills'),
     path.join(os.homedir(), '.workbuddy', 'skills'),
     path.join(os.homedir(), '.qoder', 'skills'),
-    path.join(os.homedir(), 'skills'),
-    path.join(os.tmpdir(), 'quark-skill-probe', 'pkg', 'scripts')
+    path.join(os.homedir(), '.openclaw', 'skills'),
+    path.join(os.homedir(), '.codex', 'skills'),
+    path.join(os.homedir(), '.claude', 'skills'),
+    path.join(os.homedir(), '.gemini', 'skills'),
+    path.join(os.homedir(), 'skills')
   ].filter(Boolean);
   for (const c of candidates) {
     if (c && fs.existsSync(c) && fs.statSync(c).isFile()) return path.resolve(c);
@@ -96,7 +102,7 @@ function callQuark(commandArgs, opts) {
   });
   if (res.error) {
     if (res.error.code === 'ETIMEDOUT') throw new QuarkError(`夸克 CLI 执行超时（${timeout}ms）：${commandArgs[0]}`, 'QUARK_TIMEOUT');
-    throw new QuarkError(`夸克 CLI 启动失败：${res.error.message}`, 'QUARK_SPAWN_FAILED');
+    throw new QuarkError(`夸克 CLI 启动失败：${redactSensitive(res.error.message)}`, 'QUARK_SPAWN_FAILED');
   }
   const text = `${res.stdout || ''}\n${res.stderr || ''}`;
   const messages = parseJsonLines(text);
@@ -108,11 +114,11 @@ function callQuark(commandArgs, opts) {
     );
   }
   if (result && result.code !== undefined && Number(result.code) !== 0) {
-    throw new QuarkError(`夸克 CLI 返回错误 ${result.code}: ${result.msg || result.message || '未知错误'}`, `QUARK_CODE_${result.code}`);
+    throw new QuarkError(`夸克 CLI 返回错误 ${result.code}: ${redactSensitive(result.msg || result.message || '未知错误')}`, `QUARK_CODE_${result.code}`);
   }
   if (res.status !== 0 && !(result && Number(result.code) === 0)) {
     const err = (res.stderr || res.stdout || '').trim();
-    throw new QuarkError(`夸克 CLI 执行失败 (exit ${res.status}): ${err.slice(-2000)}`, 'QUARK_EXIT_' + res.status);
+    throw new QuarkError(`夸克 CLI 执行失败 (exit ${res.status}): ${redactSensitive(err.slice(-2000))}`, 'QUARK_EXIT_' + res.status);
   }
   return { cli, text, messages, result };
 }
@@ -369,14 +375,20 @@ function resolveQuarkDir(opts, pathStr, options) {
     const items = listDir(cliOpts, parentFid);
     let folder = items.find((x) => x.category === 0 && x.filename === segment);
     if (!folder) folder = items.find((x) => x.category === 0 && x.filename.toLowerCase() === segment.toLowerCase());
-    if (!folder) {
+    if (!folder && !o.create) {
       const found = searchDir(cliOpts, segment);
       folder = found.find((x) => x.category === 0 && x.filename === segment) ||
         found.find((x) => x.category === 0 && x.filename.toLowerCase() === segment.toLowerCase());
     }
     if (!folder) {
-      const dirs = items.filter((x) => x.category === 0).map((x) => x.filename).slice(0, 30);
-      throw new QuarkError(`夸克网盘目录不存在：${resolved.concat(segment).join('/')}\n当前目录下可见文件夹：${dirs.join('、') || '（空）'}`, 'QUARK_PATH_NOT_FOUND');
+      if (o.create) {
+        log(`夸克网盘：创建文件夹 ${resolved.concat(segment).join('/')}`);
+        const fid = createFolder(cliOpts, segment, parentFid);
+        folder = { fid, filename: segment, category: 0 };
+      } else {
+        const dirs = items.filter((x) => x.category === 0).map((x) => x.filename).slice(0, 30);
+        throw new QuarkError(`夸克网盘目录不存在：${resolved.concat(segment).join('/')}\n当前目录下可见文件夹：${dirs.join('、') || '（空）'}`, 'QUARK_PATH_NOT_FOUND');
+      }
     }
     parentFid = folder.fid;
     resolved.push(folder.filename);
@@ -409,29 +421,7 @@ function findFidDeep(value) {
 }
 
 function ensureQuarkDir(opts, pathStr, options) {
-  const o = options || {};
-  let text = String(pathStr || '').trim();
-  if (!text) return { fid: o.rootFid || '', path: '' };
-  if (text.startsWith('fid:')) return { fid: text.slice(4).trim(), path: '' };
-  if (o.pathIsFid) return { fid: text, path: '' };
-  assertQuarkPath(text);
-  text = text.replace(/\\/g, '/');
-  const segments = text.split('/').filter((s) => s && s !== '.');
-  let parentFid = o.rootFid || '';
-  const resolved = [];
-  for (const segment of segments) {
-    const items = listDir(opts, parentFid);
-    let folder = items.find((x) => x.category === 0 && x.filename === segment);
-    if (!folder) folder = items.find((x) => x.category === 0 && x.filename.toLowerCase() === segment.toLowerCase());
-    if (!folder) {
-      log(`夸克网盘：创建文件夹 ${resolved.concat(segment).join('/')}`);
-      const fid = createFolder(opts, segment, parentFid);
-      folder = { fid, filename: segment, category: 0 };
-    }
-    parentFid = folder.fid;
-    resolved.push(folder.filename);
-  }
-  return { fid: parentFid, path: resolved.join('/') };
+  return resolveQuarkDir(opts, pathStr, Object.assign({}, options, { create: true }));
 }
 
 function listShare(opts, options) {

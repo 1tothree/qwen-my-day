@@ -70,6 +70,12 @@ function usage() {
   --cuts <s1,s2,...>            按指定切镜时刻卡点（升序秒数，数量=镜头数-1）
   --width <px> --height <px>    画幅（默认 1080x1620，2:3 竖屏）
   --fit blur|crop               2:3 画幅填充：blur=模糊背景（默认）；crop=直接裁切
+  --watermark both|left|off     水印：both=左下角 Logo + 右下角文字（默认）；left=仅左下角；off=关闭
+  --watermark-left <png>        自定义左下角水印图片（默认内置圆环 Logo）
+  --watermark-right <png>       自定义右下角水印图片（默认内置 Quark Glasses 文字）
+  --watermark-scale <n>         水印基准比例（默认 0.075，范围 0.03~0.35；按成片宽度换算）
+  --watermark-margin <px>       水印与画面边缘的距离（默认 24 像素）
+  --watermark-opacity <n>       水印透明度（默认 0.9，范围 0.05~1.0）
   --motion none|push|pull|punch|theme|auto  运镜：none=固定机位（默认）；push/pull=统一慢推/慢拉；punch=切点冲击；theme=跟随主题；auto=旧版 5 种交替
   --fps <n>                     帧率（默认 30）
   --xfade <sec>                 交叉溶解时长（默认 0.25）
@@ -301,6 +307,26 @@ function findGlassesBackups(q) {
 
 const SHARE_SAVE_HINT = '直接下载失败且你同意先转存时，才用 --share-save-dir 指定一个空的夸克目录，例如 "我的备份/queen-my-day-import"（不要写开头的斜杠，Git Bash 会把它转换成 Windows 路径）；技能只往这里转存，不会删除你的文件。';
 
+function redactShareUrl(url) {
+  const text = util.redactSensitive(String(url || ''));
+  const idx = text.indexOf('?');
+  if (idx < 0) return text;
+  const hash = text.indexOf('#', idx);
+  return text.slice(0, idx) + '?***' + (hash >= 0 ? text.slice(hash) : '');
+}
+
+function shareWorkDir(args) {
+  const base = path.join(getOutDir(args), '.year-recap-work', 'share-src');
+  util.ensureDir(base);
+  // 清掉上一次分享下载的残留，避免旧照片混入本次扫描
+  for (const name of fs.readdirSync(base)) {
+    if (/^run-/.test(name)) util.rmrf(path.join(base, name));
+  }
+  const dir = path.join(base, `run-${Date.now()}`);
+  util.ensureDir(dir);
+  return dir;
+}
+
 function importShare(args) {
   const url = String(args['src-share'] || '').trim();
   if (!url) return;
@@ -309,8 +335,8 @@ function importShare(args) {
   }
   const q = quarkOpts(args);
   quarkMod.ensureAuth(q);
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'queen-my-day-share-'));
-  util.log(`从分享链接直接下载素材到本地（不转存网盘）：${url}`);
+  const workDir = shareWorkDir(args);
+  util.log(`从分享链接直接下载素材到本地（不转存网盘）：${redactShareUrl(url)}`);
   try {
     const files = quarkMod.downloadShare(q, {
       url,
@@ -583,6 +609,7 @@ async function cmdSelect(args) {
     root = data.root;
     candidates = data.candidates || [];
   } else {
+    if (args['src-share']) importShare(args);
     const scanned = runScan(args, range, outDir);
     source = scanned.result.source;
     root = scanned.result.root;
@@ -642,10 +669,19 @@ function validateFit(args) {
   return fit;
 }
 
+function validateWatermark(args) {
+  const mode = String(args.watermark || 'both').trim().toLowerCase();
+  if (mode !== 'both' && mode !== 'left' && mode !== 'off') {
+    throw new Error('--watermark 只能是 both（左下角 + 右下角）、left（仅左下角）或 off（关闭水印）');
+  }
+  return mode;
+}
+
 async function renderSelection(args, selection, outDir) {
   const shots = selectionToShots(selection);
   if (!shots.length) throw new Error('selection.json 没有镜头');
-  validateFit(args);
+  const fit = validateFit(args);
+  const watermarkMode = validateWatermark(args);
   const missing = shots.filter((s) => !s.absPath);
   if (missing.length) {
     throw new Error(`有 ${missing.length} 个镜头没有本地文件。夸克素材请用 run --src-quark 自动下载，或先用 select 后手动补齐。`);
@@ -667,8 +703,14 @@ async function renderSelection(args, selection, outDir) {
     xfade: args.xfade || 0.25,
     timestampMode: args.timestamp || 'clock',
     timestampPos: args['timestamp-pos'] || 'left',
-    fit: validateFit(args),
+    fit,
     motion: args.motion ? resolveMotion(args, selection.theme) : (selection.motion || 'none'),
+    watermarkMode,
+    watermarkLeft: args['watermark-left'] ? path.resolve(args['watermark-left']) : undefined,
+    watermarkRight: args['watermark-right'] ? path.resolve(args['watermark-right']) : undefined,
+    watermarkScale: args['watermark-scale'],
+    watermarkMargin: args['watermark-margin'],
+    watermarkOpacity: args['watermark-opacity'],
     music,
     sfx: resolveSfx(args),
     bgmVolume: args['bgm-volume'] !== undefined ? args['bgm-volume'] : 0.8,
@@ -731,7 +773,7 @@ async function materializeQuarkShots(args, shots, outDir) {
     if (meta.exifDate) {
       shot.capturedMs = meta.exifDate;
       shot.capturedAt = new Date(meta.exifDate).toISOString();
-      shot.timeDisplay = util.formatTimestamp(meta.exifDate, args.timestamp || 'minute');
+      shot.timeDisplay = util.formatTimestamp(meta.exifDate, args.timestamp || 'clock');
       shot.timeSource = 'exif';
       shot.timeEstimated = false;
     }
