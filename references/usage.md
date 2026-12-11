@@ -46,12 +46,18 @@ node scripts/main.js probe
 | `--src <dir>` | 本地素材目录（可指向单个文件） |
 | `--src-quark <path>` | 夸克目录路径，如 `/照片/夸克眼镜` |
 | `--src-quark-fid <fid>` | 直接指定夸克目录 fid（跳过路径解析） |
+| `--src-share <url>` | 夸克分享链接：先把整个分享转存到指定空目录，再按该目录取材 |
+| `--share-passcode <code>` | 分享链接提取码 |
+| `--share-save-dir <path>` | 转存目录路径，必须是空目录；建议用根目录下的英文名，如 `/queen-my-day-import` |
+| `--share-save-fid <fid>` | 直接指定转存目录 fid（中文目录或路径含非法字符时用） |
 | `--quark-root-fid <fid>` | 路径解析的起始 fid，默认网盘根目录 |
 | `--quark-cli <path>` | 手动指定官方 `quark-drive.cjs` |
 | `--quark-max-depth <n>` | 夸克递归深度，默认 6 |
 | `--quark-max-items <n>` | 夸克遍历文件上限，默认 50000 |
 
 `--src` 与 `--src-quark` 二选一。两者都不指定时，默认只扫夸克「文件 > 我的备份 > 来自：Quark Glasses <型号> 备份」下的目录，其他备份（手机、PC、分享转存等）一律不抓；单个目录列全量约 20-30 秒，因此不要改成遍历整个 `我的备份`。
+
+`--src-share` 用于“用户在夸克 App 相册里人工选图 → 生成分享链接”的场景：技能调用官方 CLI 的 `saveas` 把整个分享转存到 `--share-save-dir` 指定的空目录，再用 fid 按该目录取材。转存目录必须显式指定且为空，技能不会删除或整理里面已有的文件；路径解析失败（常见于中文参数编码）时改用 `--share-save-fid`。分享链接需要是可访问的夸克分享 URL，私密链接要同时给提取码。
 
 ### 3.2 时间范围
 
@@ -265,6 +271,27 @@ node scripts/main.js run --src "<本地照片目录>" --start 2025-12-11 --end 2
   --theme 动感 --duration 30 --shot-duration 0.6 --motion punch \
   --music "<BGM文件>" --sfx auto --out-local "<输出目录>"
 ```
+
+### 5.8 夸克相册人工选图 → 分享链接 → 导入剪辑
+
+适合美食 / 旅行 / 风景这类主题：夸克智能相册识别不一定准，由用户在 App 里人工选好，再让技能导入。
+
+```bash
+# 1) 先在夸克 App 相册多选照片，生成分享链接（可设提取码）
+# 2) 在网盘根目录建一个空文件夹，名字用英文，如 /queen-my-day-import
+node scripts/main.js run --src-share "<分享链接>" --share-passcode "<提取码>" \
+  --share-save-dir "/queen-my-day-import" --theme food --device-mode any \
+  --start 2025-12-11 --end 2026-12-11 --music "<BGM文件>" --out-local "<输出目录>" --dry-run
+
+# 转存后若目录已非空，下一轮直接用 fid 或路径取材
+node scripts/main.js run --src-quark "/queen-my-day-import" --theme food --device-mode any \
+  --start 2025-12-11 --end 2026-12-11 --music "<BGM文件>" --out-local "<输出目录>"
+```
+
+注意：
+- 转存目录必须为空，技能不会清理旧文件；每次导入建议换一个空目录，或先自行清空。
+- 手机照片默认会被设备规则剔除，必须加 `--device-mode any`。
+- 每个目录列全量约 20-30 秒；分享里不要放太多层子目录。
 
 ## 6. 夸克相关命令
 

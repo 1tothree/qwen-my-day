@@ -374,7 +374,8 @@ function resolveQuarkDir(opts, pathStr, options) {
 }
 
 function createFolder(opts, name, parentFid) {
-  const res = callQuark(['create-folder', '--dir-path', name, '--parent-fid', String(parentFid || '')], opts);
+  const parent = parentFid === undefined || parentFid === null || String(parentFid) === '' ? '0' : String(parentFid);
+  const res = callQuark(['create-folder', '--dir-path', name, '--parent-fid', parent], opts);
   const data = (res.result && res.result.data) || {};
   const fid = findFidDeep(data);
   if (fid) return fid;
@@ -419,6 +420,15 @@ function ensureQuarkDir(opts, pathStr, options) {
     resolved.push(folder.filename);
   }
   return { fid: parentFid, path: resolved.join('/') };
+}
+
+function saveShare(opts, options) {
+  const o = options || {};
+  if (!o.url) throw new QuarkError('缺少分享链接 URL', 'QUARK_SHARE_URL_MISSING');
+  if (!o.toFid) throw new QuarkError('缺少转存目录 fid', 'QUARK_SHARE_TARGET_MISSING');
+  const args = ['saveas', '--url', String(o.url), '--save-all', '--to-pdir-fid', String(o.toFid)];
+  if (o.passcode) args.push('--passcode', String(o.passcode));
+  return callQuark(args, Object.assign({ timeout: 600000 }, opts));
 }
 
 function pickLocalPath(result, outputDir, filename, before) {
@@ -494,6 +504,7 @@ module.exports = {
   resolveQuarkDir,
   ensureQuarkDir,
   createFolder,
+  saveShare,
   downloadFile,
   uploadFiles,
   loginWithToken

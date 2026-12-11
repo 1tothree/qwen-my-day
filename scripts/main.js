@@ -32,6 +32,10 @@ function usage() {
   --src <本地目录>              本地素材目录
   --src-quark <夸克路径>        夸克源目录，例如 /照片/夸克眼镜
   --src-quark-fid <fid>         直接指定夸克源目录 fid
+  --src-share <url>             夸克分享链接：先转存到 --share-save-dir，再按该目录取材
+  --share-passcode <code>       分享链接提取码
+  --share-save-dir <path>       分享转存目录（建议英文路径；必须是空目录）
+  --share-save-fid <fid>        直接指定转存目录 fid（中文目录或路径解析失败时用）
                                 不指定来源时默认只扫「我的备份/来自：Quark Glasses * 备份」，不碰其他备份
   --quark-root-fid <fid>        夸克路径解析的根 fid（默认为网盘根目录）
   --quark-cli <path>            官方 quark-drive.cjs 路径
@@ -295,6 +299,39 @@ function findGlassesBackups(q) {
   return glasses;
 }
 
+const SHARE_SAVE_HINT = '请用 --share-save-dir 指定一个空的夸克目录，例如 "/我的备份/queen-my-day-import"；技能只往这里转存，不会删除你的文件。';
+
+function importShare(args) {
+  const url = String(args['src-share'] || '').trim();
+  if (!url) return;
+  if (args.src || args['src-quark'] || args['src-quark-fid']) {
+    throw new Error('--src-share 不能与 --src / --src-quark / --src-quark-fid 同时使用');
+  }
+  const saveFid = String(args['share-save-fid'] || '').trim();
+  const saveDir = String(args['share-save-dir'] || '').trim();
+  if (!saveFid && !saveDir) {
+    throw new Error(`使用 --src-share 时必须指定 --share-save-dir 或 --share-save-fid。${SHARE_SAVE_HINT}`);
+  }
+  const q = quarkOpts(args);
+  quarkMod.ensureAuth(q);
+  let dir;
+  if (saveFid) dir = { fid: saveFid.replace(/^fid:/i, ''), path: '' };
+  else dir = quarkMod.ensureQuarkDir(q, saveDir, { rootFid: args['quark-root-fid'] });
+  const existing = quarkMod.listDir(q, dir.fid);
+  if (existing.length) {
+    const label = saveDir || `fid:${dir.fid}`;
+    throw new Error(`转存目录不是空的（${existing.length} 项）：${label}。${SHARE_SAVE_HINT} 若已转存过，可直接改用 --src-quark-fid ${dir.fid} 取材。`);
+  }
+  util.log(`转存分享链接到夸克目录：${saveDir || `fid:${dir.fid}`}`);
+  quarkMod.saveShare(q, { url, passcode: args['share-passcode'], toFid: dir.fid });
+  const items = quarkMod.listDir(q, dir.fid);
+  if (!items.length) {
+    throw new Error(`分享转存后目录仍为空：${saveDir || `fid:${dir.fid}`}。请确认链接有效、提取码正确；若刚转存完，稍等片刻后改用 --src-quark-fid ${dir.fid} 取材。`);
+  }
+  util.log(`已转存 ${items.length} 个文件/文件夹到 ${saveDir || `fid:${dir.fid}`}`);
+  args['src-quark-fid'] = dir.fid;
+}
+
 function runScan(args, range, outDir) {
   const hasLocal = !!args.src;
   const hasQuark = !!args['src-quark'] || !!args['src-quark-fid'];
@@ -493,6 +530,7 @@ async function cmdProbeImage(args) {
 async function cmdScan(args) {
   const range = resolveRange(args);
   const outDir = getOutDir(args);
+  importShare(args);
   const { scanFile, summary } = runScan(args, range, outDir);
   if (args.json) console.log(JSON.stringify({ scanFile, summary }, null, 2));
   else printScanSummary(summary, scanFile);
@@ -671,6 +709,7 @@ async function materializeQuarkShots(args, shots, outDir) {
 async function cmdRun(args) {
   const range = resolveRange(args);
   const outDir = getOutDir(args);
+  importShare(args);
   const scanned = runScan(args, range, outDir);
   if (!args.json) printScanSummary(scanned.summary, scanned.scanFile);
   const ffmpeg = util.findFfmpeg();
