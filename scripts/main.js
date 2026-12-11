@@ -600,9 +600,18 @@ function selectionToShots(selection) {
   return (selection.shots || []).map((s) => Object.assign({}, s));
 }
 
+function validateFit(args) {
+  const fit = args.fit || 'blur';
+  if (fit !== 'blur' && fit !== 'crop') {
+    throw new Error('--fit 只能是 blur（全画面 + 模糊背景）或 crop（放大裁切铺满）');
+  }
+  return fit;
+}
+
 async function renderSelection(args, selection, outDir) {
   const shots = selectionToShots(selection);
   if (!shots.length) throw new Error('selection.json 没有镜头');
+  validateFit(args);
   const missing = shots.filter((s) => !s.absPath);
   if (missing.length) {
     throw new Error(`有 ${missing.length} 个镜头没有本地文件。夸克素材请用 run --src-quark 自动下载，或先用 select 后手动补齐。`);
@@ -624,7 +633,7 @@ async function renderSelection(args, selection, outDir) {
     xfade: args.xfade || 0.25,
     timestampMode: args.timestamp || 'clock',
     timestampPos: args['timestamp-pos'] || 'left',
-    fit: args.fit || 'blur',
+    fit: validateFit(args),
     motion: args.motion ? resolveMotion(args, selection.theme) : (selection.motion || 'none'),
     music,
     sfx: resolveSfx(args),
@@ -709,6 +718,7 @@ async function materializeQuarkShots(args, shots, outDir) {
 async function cmdRun(args) {
   const range = resolveRange(args);
   const outDir = getOutDir(args);
+  const fit = validateFit(args);
   importShare(args);
   const scanned = runScan(args, range, outDir);
   if (!args.json) printScanSummary(scanned.summary, scanned.scanFile);
@@ -716,7 +726,7 @@ async function cmdRun(args) {
   if (!ffmpeg) util.log('未找到 ffmpeg：选片将用元数据评分，渲染阶段会再次检查');
   const isQuark = scanned.result.source === 'quark';
   const plan = resolveShotPlan(args, scanned.result.candidates);
-  if (!args.json) util.log(`剪辑方案：主题=${plan.theme}，节奏=${plan.shotSec}s/张，目标=${plan.targetShots} 张，运镜=${plan.motion}，成片约 ${plan.duration}s`);
+  if (!args.json) util.log(`剪辑方案：主题=${plan.theme}，节奏=${plan.shotSec}s/张，目标=${plan.targetShots} 张，运镜=${plan.motion}，填充=${fit === 'crop' ? '放大裁切铺满' : '全画面 + 模糊背景'}，成片约 ${plan.duration}s`);
   const selection = await selectMod.selectShots({
     candidates: scanned.result.candidates,
     startMs: range.startMs,
@@ -754,6 +764,7 @@ async function cmdRun(args) {
   }
 
   if (args['dry-run']) {
+    console.log(`画面填充：${fit === 'crop' ? '放大裁切铺满（--fit crop）' : '全画面 + 模糊背景（--fit blur）'}。确认后去掉 --dry-run 渲染。`);
     console.log('dry-run：已完成扫描和选片，未渲染。');
     return;
   }
